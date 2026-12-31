@@ -39,6 +39,7 @@ export interface CassetteOptions {
   mode?: RecordMode;
   replayTiming?: 'instant' | 'recorded';
   matchBody?: boolean;
+  allowRepeated?: boolean;
   redactHeaders?: string[];
   upstreamFetch?: typeof globalThis.fetch;
 }
@@ -98,6 +99,7 @@ export class CassetteController {
       mode: options.mode ?? 'auto',
       replayTiming: options.replayTiming ?? 'instant',
       matchBody: options.matchBody ?? true,
+      allowRepeated: options.allowRepeated ?? false,
       redactHeaders: options.redactHeaders ?? [],
       upstreamFetch: options.upstreamFetch ?? globalThis.fetch,
     };
@@ -142,7 +144,7 @@ export class CassetteController {
 
     if (this.opts.mode === 'replay' || this.opts.mode === 'auto') {
       const matchIdx = this.doc.interactions.findIndex(
-        (it, idx) => !this.consumedIndices.has(idx) && it.signature === sig,
+        (it, idx) => (this.opts.allowRepeated || !this.consumedIndices.has(idx)) && it.signature === sig,
       );
       if (matchIdx !== -1) {
         this.consumedIndices.add(matchIdx);
@@ -200,6 +202,17 @@ export class CassetteController {
           if (tail) {
             recordedChunks.push({ delayMs: 0, encoding: 'utf8', data: scrubTextPayload(tail) });
           }
+          if (textual && recordedChunks.length > 1) {
+            const joined = recordedChunks.map((c) => c.data).join('');
+            const fullyScrubbed = scrubTextPayload(joined);
+            if (fullyScrubbed !== joined) {
+              recordedChunks.splice(0, recordedChunks.length, {
+                delayMs: recordedChunks.reduce((acc, c) => acc + c.delayMs, 0),
+                encoding: 'utf8',
+                data: fullyScrubbed,
+              });
+            }
+          }
           this.doc.interactions.push({
             signature: sig,
             request: {
@@ -251,7 +264,7 @@ export class CassetteController {
     return new Response(passthroughStream, {
       status: liveRes.status,
       statusText: liveRes.statusText,
-      headers: liveRes.headers,
+      headers: cleanResHeaders,
     });
   };
 
