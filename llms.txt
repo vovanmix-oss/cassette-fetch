@@ -1,0 +1,12 @@
+# cassette-fetch
+
+Zero-dependency deterministic `globalThis.fetch` HTTP, Server-Sent Events (SSE), and NDJSON VCR cassette recorder, OPSEC secret redactor, and offline CI replayer.
+
+## Install
+`npm install -D cassette-fetch`
+
+## Exports (`import { ... } from 'cassette-fetch'`)
+- `createCassetteFetch(filePath, options?)`: Returns `{ fetch, save, controller }`.
+- `withCassette(filePath, options, async (cassetteFetch) => ...)`: Scopes `globalThis.fetch` for the callback duration and awaits pending streams + saves cassette on exit.
+- `CassetteController(filePath, options?)`: Modes `'auto' | 'replay' | 'record' | 'passthrough'`, `replayTiming: 'instant' | 'recorded'`, `matchBody?: boolean`, `allowRepeated?: boolean`, `redactHeaders?: string[]`.
+- `scrubUrl(url)`, `scrubHeaders(headers, extra?)`, `scrubTextPayload(text)`: Standalone OPSEC redactors.

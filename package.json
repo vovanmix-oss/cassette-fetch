@@ -1,6 +1,6 @@
 {
   "name": "cassette-fetch",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-dependency deterministic globalThis.fetch HTTP, Server-Sent Events (SSE), and NDJSON VCR cassette recorder, OPSEC secret redactor, and offline CI replayer replacing @pollyjs/core.",
   "license": "MIT",
   "author": "vovanmix",
@@ -18,7 +18,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "llms.txt"
   ],
   "engines": {
     "node": ">=18.18.0"

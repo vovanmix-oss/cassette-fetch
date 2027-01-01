@@ -70,11 +70,16 @@ function computeSignature(method: string, scrubbedUrl: string, scrubbedBody: str
   return h.digest('hex').slice(0, 24);
 }
 
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
 async function extractRequestBodyText(input: RequestInfo | URL, init?: RequestInit): Promise<string | undefined> {
   const b = init?.body;
   if (typeof b === 'string') return b;
   if (b instanceof Uint8Array) return Buffer.from(b).toString('utf8');
+  if (b instanceof ArrayBuffer) return Buffer.from(b).toString('utf8');
+  if (b && ArrayBuffer.isView(b)) return Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('utf8');
   if (b instanceof URLSearchParams) return b.toString();
+  if (typeof Blob !== 'undefined' && b instanceof Blob) return await b.text();
   if (input instanceof Request && input.body) {
     const cloned = input.clone();
     return await cloned.text();
@@ -92,6 +97,7 @@ export class CassetteController {
   private loaded = false;
   private dirty = false;
   private readonly consumedIndices = new Set<number>();
+  private readonly pendingStreams = new Set<Promise<void>>();
 
   constructor(filePath: string, options: CassetteOptions = {}) {
     this.filePath = filePath;
@@ -117,6 +123,9 @@ export class CassetteController {
   }
 
   async save(): Promise<void> {
+    if (this.pendingStreams.size > 0) {
+      await Promise.allSettled(Array.from(this.pendingStreams));
+    }
     if (!this.dirty) return;
     await mkdir(dirname(this.filePath), { recursive: true });
     await writeFile(this.filePath, JSON.stringify(this.doc, null, 2) + '\n', 'utf8');
@@ -168,7 +177,7 @@ export class CassetteController {
     delete cleanResHeaders['content-length'];
     delete cleanResHeaders['transfer-encoding'];
 
-    if (!liveRes.body) {
+    if (!liveRes.body || NULL_BODY_STATUSES.has(liveRes.status)) {
       this.doc.interactions.push({
         signature: sig,
         request: {
@@ -193,6 +202,13 @@ export class CassetteController {
     const reader = liveRes.body.getReader();
     let lastTick = Date.now();
     const decoder = new TextDecoder('utf-8');
+    let resolveDone!: () => void;
+    const donePromise = new Promise<void>((res) => { resolveDone = res; });
+    this.pendingStreams.add(donePromise);
+    const finishPending = (): void => {
+      this.pendingStreams.delete(donePromise);
+      resolveDone();
+    };
 
     const passthroughStream = new ReadableStream<Uint8Array>({
       pull: async (controller) => {
@@ -230,6 +246,7 @@ export class CassetteController {
             },
           });
           this.dirty = true;
+          finishPending();
           controller.close();
           return;
         }
@@ -257,6 +274,7 @@ export class CassetteController {
         }
       },
       cancel: async (reason) => {
+        finishPending();
         await reader.cancel(reason);
       },
     });
@@ -289,6 +307,13 @@ export class CassetteController {
       },
     });
 
+    if (NULL_BODY_STATUSES.has(interaction.response.status)) {
+      return new Response(null, {
+        status: interaction.response.status,
+        statusText: interaction.response.statusText,
+        headers: interaction.response.headers,
+      });
+    }
     return new Response(stream, {
       status: interaction.response.status,
       statusText: interaction.response.statusText,

@@ -1,3 +1,4 @@
+import { createCassetteFetch } from '../src/index.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -99,6 +100,27 @@ test('records multi-chunk SSE stream, scrubs secrets before writing disk cassett
     assert.equal(replayChunks.length, 3);
     assert.ok(replayChunks.join('').includes('Hello '));
     assert.ok(replayChunks.join('').includes('world!'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('CassetteController records and replays HTTP 204 null-body responses and ArrayBuffer request bodies without TypeError', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cassette-204-'));
+  try {
+    const file = join(dir, 'null-body.json');
+    const upstream: typeof globalThis.fetch = async () => new Response(null, { status: 204, statusText: 'No Content' });
+
+    const rec = createCassetteFetch(file, { mode: 'record', upstreamFetch: upstream });
+    const buf = new TextEncoder().encode(JSON.stringify({ action: 'delete' })).buffer;
+    const r1 = await rec.fetch('http://localhost:9999/items/1', { method: 'DELETE', body: buf });
+    assert.equal(r1.status, 204);
+    await rec.save();
+
+    const rep = createCassetteFetch(file, { mode: 'replay' });
+    const r2 = await rep.fetch('http://localhost:9999/items/1', { method: 'DELETE', body: buf });
+    assert.equal(r2.status, 204);
+    assert.equal(r2.body, null);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
