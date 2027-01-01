@@ -27,7 +27,7 @@ const SENSITIVE_QUERY_KEYS = new Set([
 ]);
 
 const INLINE_SECRET_RE =
-  /\b(?:sk-ant-api03-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,})\b/g;
+  /\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,})\b/g;
 
 export function scrubUrl(rawUrl: string): string {
   try {
@@ -39,7 +39,7 @@ export function scrubUrl(rawUrl: string): string {
         u.searchParams.set(key, '[REDACTED]');
       }
     }
-    return u.toString();
+    return u.toString().replace(INLINE_SECRET_RE, '[REDACTED_SECRET]');
   } catch {
     return rawUrl.replace(INLINE_SECRET_RE, '[REDACTED_SECRET]');
   }

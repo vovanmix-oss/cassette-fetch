@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { scrubHeaders, scrubTextPayload, scrubUrl } from './redact.js';
 
@@ -95,6 +95,7 @@ export class CassetteController {
   };
   private doc: CassetteDocument = { version: 1, generator: 'cassette-fetch', interactions: [] };
   private loaded = false;
+  private loadPromise: Promise<void> | null = null;
   private dirty = false;
   private readonly consumedIndices = new Set<number>();
   private readonly pendingStreams = new Set<Promise<void>>();
@@ -113,13 +114,19 @@ export class CassetteController {
 
   async load(): Promise<void> {
     if (this.loaded) return;
-    if (this.opts.mode !== 'record' && existsSync(this.filePath)) {
-      const raw = await readFile(this.filePath, 'utf8');
-      this.doc = JSON.parse(raw) as CassetteDocument;
-    } else {
-      this.doc = { version: 1, generator: 'cassette-fetch', interactions: [] };
-    }
-    this.loaded = true;
+    if (this.loadPromise) return this.loadPromise;
+    this.loadPromise = (async () => {
+      if (this.opts.mode !== 'record' && existsSync(this.filePath)) {
+        const raw = await readFile(this.filePath, 'utf8');
+        this.doc = JSON.parse(raw) as CassetteDocument;
+      } else {
+        this.doc = { version: 1, generator: 'cassette-fetch', interactions: [] };
+      }
+      this.loaded = true;
+    })().finally(() => {
+      this.loadPromise = null;
+    });
+    return this.loadPromise;
   }
 
   async save(): Promise<void> {
@@ -128,7 +135,9 @@ export class CassetteController {
     }
     if (!this.dirty) return;
     await mkdir(dirname(this.filePath), { recursive: true });
-    await writeFile(this.filePath, JSON.stringify(this.doc, null, 2) + '\n', 'utf8');
+    const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(tmpPath, JSON.stringify(this.doc, null, 2) + '\n', 'utf8');
+    await rename(tmpPath, this.filePath);
     this.dirty = false;
   }
 
@@ -212,12 +221,22 @@ export class CassetteController {
 
     const passthroughStream = new ReadableStream<Uint8Array>({
       pull: async (controller) => {
-        const { done, value } = await reader.read();
+        let done: boolean;
+        let value: Uint8Array | undefined;
+        try {
+          const res = await reader.read();
+          done = res.done;
+          value = res.value;
+        } catch (err) {
+          finishPending();
+          throw err;
+        }
         if (done) {
           const tail = textual ? decoder.decode() : '';
           if (tail) {
             recordedChunks.push({ delayMs: 0, encoding: 'utf8', data: scrubTextPayload(tail) });
           }
+          const originalChunkCount = recordedChunks.length;
           if (textual && recordedChunks.length > 1) {
             const joined = recordedChunks.map((c) => c.data).join('');
             const fullyScrubbed = scrubTextPayload(joined);
@@ -241,7 +260,7 @@ export class CassetteController {
               status: liveRes.status,
               statusText: liveRes.statusText,
               headers: cleanResHeaders,
-              isStream: streamFlag || recordedChunks.length > 1,
+              isStream: streamFlag || originalChunkCount > 1,
               chunks: recordedChunks,
             },
           });
