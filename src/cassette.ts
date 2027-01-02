@@ -101,10 +101,18 @@ export class CassetteController {
   private readonly pendingStreams = new Set<Promise<void>>();
 
   constructor(filePath: string, options: CassetteOptions = {}) {
+    const mode = options.mode ?? 'auto';
+    if (mode !== 'auto' && mode !== 'replay' && mode !== 'record' && mode !== 'passthrough') {
+      throw new RangeError(`Unsupported record mode '${String(mode)}'`);
+    }
+    const replayTiming = options.replayTiming ?? 'instant';
+    if (replayTiming !== 'instant' && replayTiming !== 'recorded') {
+      throw new RangeError(`Unsupported replayTiming '${String(replayTiming)}'`);
+    }
     this.filePath = filePath;
     this.opts = {
-      mode: options.mode ?? 'auto',
-      replayTiming: options.replayTiming ?? 'instant',
+      mode,
+      replayTiming,
       matchBody: options.matchBody ?? true,
       allowRepeated: options.allowRepeated ?? false,
       redactHeaders: options.redactHeaders ?? [],
@@ -118,7 +126,11 @@ export class CassetteController {
     this.loadPromise = (async () => {
       if (this.opts.mode !== 'record' && existsSync(this.filePath)) {
         const raw = await readFile(this.filePath, 'utf8');
-        this.doc = JSON.parse(raw) as CassetteDocument;
+        const parsed = JSON.parse(raw) as CassetteDocument;
+        if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.interactions)) {
+          throw new Error(`Invalid cassette document in '${this.filePath}'`);
+        }
+        this.doc = parsed;
       } else {
         this.doc = { version: 1, generator: 'cassette-fetch', interactions: [] };
       }
@@ -298,10 +310,14 @@ export class CassetteController {
       },
     });
 
+    const liveHeaders = new Headers(liveRes.headers);
+    liveHeaders.delete('content-encoding');
+    liveHeaders.delete('content-length');
+    liveHeaders.delete('transfer-encoding');
     return new Response(passthroughStream, {
       status: liveRes.status,
       statusText: liveRes.statusText,
-      headers: cleanResHeaders,
+      headers: liveHeaders,
     });
   };
 
